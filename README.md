@@ -10,7 +10,7 @@ needed anymore, except for installing and testing the build.<br/><br/>
 ## Requirements
 
 The scripts are intended for a GNU/Linux system with Bash 4.3 or newer, GNU coreutils (`nproc` and
-`realpath`), Git, a GCC-compatible C/C++ toolchain, Make, CMake, Ninja, Perl, `patch`, and
+`realpath`), Git, a GCC-compatible C/C++ toolchain, Make, CMake, Perl, `patch`, and
 `tee`. Nginx also needs PCRE2 and zlib development files; zlib is enabled for the OpenSSL
 build.
 
@@ -21,7 +21,8 @@ sudo apt-get install build-essential cmake ninja-build git patch perl libpcre2-d
 ```
 
 The selected BoringSSL snapshot requires CMake 3.22 or newer and a C++17-capable
-compiler. Ubuntu 20.04 needs an updated CMake in addition to the fortify adjustment below.
+compiler. Its build uses Ninja when available and Make otherwise. Ubuntu 20.04
+needs an updated CMake in addition to the fortify adjustment below.
 
 The BoringSSL build defaults to `_FORTIFY_SOURCE=3`. Ubuntu 20.04's toolchain does not
 support that level, so use `_FORTIFY_SOURCE=2` instead:
@@ -98,14 +99,12 @@ git clone https://github.com/google/boringssl.git
 git clone --recurse-submodules https://github.com/google/ngx_brotli.git
 git clone https://github.com/openssl/openssl.git
 ```
-The scripts select source versions by Git ref names in the wrapper scripts. These refs can
+The scripts select source versions by Git refs. These refs can
 be tags, branches, or commit hashes. When local pre-cloned repositories are used, make sure
 they have the selected tags or branches fetched before building.
 
-`ngx_brotli` is intentionally built from its `master` branch because its available release
-tag lacks fixes needed by this build. As a result, builds may change over time; for repeatable
-builds, set `NGX_BROTLI_REF` to a known-good commit hash. Merely checking out a detached
-commit in a local mirror does not override the requested `master` ref.
+`ngx_brotli` defaults to commit `53e0fb55f250f48fe80c0ddbf6c0f7103cdbaae1`,
+which also pins its Brotli submodule and matches the Docker build.
 <br/>
 When building the first time the standard configtest can be omitted by issuing a command like:
 
@@ -115,8 +114,9 @@ When building the first time the standard configtest can be omitted by issuing a
 <br/><br/>
 ## Build behavior and review notes
 
-Both backends enable `--with-control-api`, `--with-http_json_module`, and PCRE JIT.
-The first two require a sufficiently recent nginx source tree; the default is 1.31.6.
+The default builds use nginx 1.31.11 with OpenSSL 4.1.1 or BoringSSL
+0.20261208.0. Both backends enable `--with-control-api`,
+`--with-http_json_module`, and PCRE JIT.
 See the [nginx configure reference](https://nginx.org/en/docs/configure.html).
 Building control API support does not start a control listener; consult the
 [command-line reference](https://nginx.org/en/docs/switches.html) before using `-l`.
@@ -145,11 +145,39 @@ For a build-only check:
 The existing `--debug` default is retained; use `--release` to omit nginx debug logging
 support. GCC debug symbols (`-g`) remain available in both modes. The TLS backends are
 statically linked, so TLS-library security updates require rebuilding nginx. The local
-TLS-record and SHA-1 patches also need review whenever source versions change; patches
-now fail without prompting if they no longer match, with context fuzz disabled.
+TLS-record and SHA-1 patches need review whenever source versions change.
+Patches apply without prompting and with context fuzz disabled. Older nginx
+refs can use the previous TLS-record patch when its context still matches.
 
-Offline script regression checks can be run with `bash tests/build-safety.sh`.
 See [REVIEW.md](REVIEW.md) for the review findings and validation scope.
+
+## CI and local tests
+
+The [GitHub Actions workflow](.github/workflows/build.yml) runs on pushes, pull
+requests, and manual dispatches. It builds each TLS backend in release mode
+using the same scripts, source refs, and patches as a local build. Build and
+smoke-test logs are available as workflow artifacts.
+
+Run the offline script checks with `bash tests/build-safety.sh`. To smoke-test a
+local build, run the build with `--no-install` as shown above, then pass the
+binary from the retained build directory to the test:
+
+```sh
+bash tests/nginx-smoke.sh /path/to/build.XXXXXXXX/nginx/objs/nginx
+```
+
+The smoke test checks `nginx -t`, static TLS library linkage, and record growth
+and idle reset over TLS 1.2 and 1.3. It also checks that a Brotli-compressed
+response has the expected body and `Server: i81b4u` header over both HTTP/2 and
+HTTP/3. Use a build with branding enabled. The test starts an unprivileged
+nginx on loopback with a temporary certificate and removes its files on exit.
+
+The smoke test needs Python 3, the `openssl` command, `readelf` (from binutils),
+and curl 7.88.0 or newer with HTTP/2, HTTP/3, and Brotli support. CI uses a
+pinned `i81b4u/byo-curl` image. If your local curl lacks those features, set
+`CURL_IMAGE` to an image with curl as its entry point, such as
+`CURL_IMAGE=i81b4u/byo-curl:latest`. This option requires access to a Linux Docker
+daemon with host networking.
 
 ## Configuration examples
 
@@ -185,7 +213,7 @@ server {
     http3 on;
     quic_retry on;
 
-    # Provided by patches/nginx-dynamic-tls-records-1.29.2-plus.patch.
+    # Provided by patches/nginx-dynamic-tls-records-1.31.11-plus.patch.
     ssl_buffer_size 16k;
     ssl_dyn_rec_enable on;
 
@@ -221,7 +249,7 @@ server {
     http3 on;
     quic_retry on;
 
-    # Provided by patches/nginx-dynamic-tls-records-1.29.2-plus.patch.
+    # Provided by patches/nginx-dynamic-tls-records-1.31.11-plus.patch.
     ssl_dyn_rec_enable on;
 
     # Optional PQC/hybrid groups; names depend on the bundled BoringSSL snapshot.
