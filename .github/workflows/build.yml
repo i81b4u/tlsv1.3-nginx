@@ -1,0 +1,63 @@
+name: Build and test nginx
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and smoke test (${{ matrix.backend }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [openssl, boringssl]
+    env:
+      BACKEND: ${{ matrix.backend }}
+      # Use the pinned byo-curl image for HTTP/2, HTTP/3 and Brotli support.
+      CURL_IMAGE: i81b4u/byo-curl@sha256:455aa830c5a403877b98ee875246949bf4473bdfadd046e85a4d8d2a157e5700
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install build and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            binutils build-essential cmake git libpcre2-dev ninja-build openssl patch perl python3 zlib1g-dev
+
+      - name: Run offline build-script checks
+        run: bash tests/build-safety.sh
+
+      - name: Build nginx
+        run: |
+          # The wrappers select the source refs and apply the same patches as a local build.
+          "./nginxcompile-$BACKEND.sh" --release --no-install \
+            --build-root "$RUNNER_TEMP/nginx-build" --log-dir "$RUNNER_TEMP/nginx-logs"
+
+      - name: Smoke test the built binary
+        run: |
+          shopt -s nullglob
+          binaries=("$RUNNER_TEMP"/nginx-build/build.*/nginx/objs/nginx)
+          if (( ${#binaries[@]} != 1 )); then
+            echo 'Expected exactly one nginx binary after the build.' >&2
+            exit 1
+          fi
+          bash tests/nginx-smoke.sh "${binaries[0]}" 2>&1 | tee "$RUNNER_TEMP/nginx-logs/smoke.log"
+
+      - name: Upload build and smoke-test logs
+        if: always()
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: nginx-${{ matrix.backend }}-logs
+          path: ${{ runner.temp }}/nginx-logs/
+          retention-days: 7

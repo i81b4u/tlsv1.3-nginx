@@ -16,19 +16,8 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 TLS_BACKEND="openssl"
 
-# Source refs:
-# - These can be tag names, branch names, or commit hashes.
-# - Tags and commit hashes are stable. Branch names follow the branch state
-#   available from the cloned remote or local source mirror.
-
-# nginx 1.31.8 release
-NGINX_REF="${NGINX_REF:-release-1.31.8}"
-
-# OpenSSL 4.1.0 release
-OPENSSL_REF="${OPENSSL_REF:-openssl-4.1.0}"
-
-# ngx_brotli branch compatible with this nginx build
-NGX_BROTLI_REF="${NGX_BROTLI_REF:-master}"
+# OpenSSL 4.1.1 release
+OPENSSL_REF="${OPENSSL_REF:-openssl-4.1.1}"
 
 # OpenSSL is built by nginx itself through --with-openssl, so there are no
 # extra backend tools to require beyond the common build dependencies.

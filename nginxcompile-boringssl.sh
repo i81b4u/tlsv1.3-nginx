@@ -16,27 +16,15 @@ SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 TLS_BACKEND="boringssl"
 
-# Source refs:
-# - These can be tag names, branch names, or commit hashes.
-# - Tags and commit hashes are stable. Branch names follow the branch state
-#   available from the cloned remote or local source mirror.
-
-# nginx 1.31.8 release
-NGINX_REF="${NGINX_REF:-release-1.31.8}"
-
-# BoringSSL 0.20261020.0 snapshot
-BORINGSSL_REF="${BORINGSSL_REF:-0.20261020.0}"
-
-# ngx_brotli branch compatible with this nginx build
-NGX_BROTLI_REF="${NGX_BROTLI_REF:-master}"
+# BoringSSL 0.20261208.0 snapshot
+BORINGSSL_REF="${BORINGSSL_REF:-0.20261208.0}"
 
 BORINGSSL_SHA1_PATCH="$SCRIPT_DIR/patches/boringssl-disable-sha1-signatures.patch"
 FORTIFY_SOURCE="${FORTIFY_SOURCE:-3}"
 
-# BoringSSL is built separately with Ninja before nginx is configured.
+# Check the BoringSSL-specific build options.
 require_tls_cmds() {
   [[ "$FORTIFY_SOURCE" =~ ^[0-3]$ ]] || die "FORTIFY_SOURCE must be an integer from 0 to 3: $FORTIFY_SOURCE"
-  require_cmds ninja
 }
 
 # Fetch the selected BoringSSL source tree used for this build.
@@ -52,14 +40,22 @@ build_tls() {
 
   apply_patch_file "BoringSSL SHA-1 signature policy patch" "$BORINGSSL_SHA1_PATCH"
 
+  # CMake can drive either generator. Only libcrypto and libssl are needed
+  # for nginx, and disabling shared libraries keeps the result self-contained.
+  local generator="Unix Makefiles"
+  if command -v ninja >/dev/null; then
+    generator=Ninja
+  fi
+
   run_logged boringssl-cmake \
-    cmake -GNinja \
+    cmake -G "$generator" \
       -DCMAKE_BUILD_TYPE=Release \
+      -DBUILD_SHARED_LIBS=OFF \
       -B "$BUILD_ROOT/boringssl/build" \
       -S "$BUILD_ROOT/boringssl"
 
   run_logged boringssl-build \
-    ninja -C "$BUILD_ROOT/boringssl/build" crypto ssl -j"$JOBS"
+    cmake --build "$BUILD_ROOT/boringssl/build" --parallel "$JOBS" --target crypto ssl
 }
 
 # Add compiler and linker options that make nginx use the prebuilt BoringSSL

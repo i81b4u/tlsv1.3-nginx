@@ -4,9 +4,9 @@
 # -----------------------------------------------------------------------------
 #
 # This file is sourced by nginxcompile-openssl.sh and
-# nginxcompile-boringssl.sh. The wrapper script sets the TLS backend, version
-# refs, and backend-specific functions; this file handles the common nginx,
-# Brotli, install, verification, and permissions workflow.
+# nginxcompile-boringssl.sh. Each wrapper supplies its TLS backend, source ref,
+# and build functions. This file handles nginx, Brotli, installation,
+# verification, and permissions.
 
 set -Eeuo pipefail
 IFS=$'\n\t'
@@ -14,8 +14,10 @@ IFS=$'\n\t'
 # The wrapper must define these values before sourcing this file.
 : "${SCRIPT_DIR:?SCRIPT_DIR must be set before sourcing nginx-build-common.sh}"
 : "${TLS_BACKEND:?TLS_BACKEND must be set before sourcing nginx-build-common.sh}"
-: "${NGINX_REF:?NGINX_REF must be set before sourcing nginx-build-common.sh}"
-: "${NGX_BROTLI_REF:?NGX_BROTLI_REF must be set before sourcing nginx-build-common.sh}"
+
+NGINX_REF="${NGINX_REF:-release-1.31.11}"
+# Match the Docker build. The module commit also pins the Brotli submodule.
+NGX_BROTLI_REF="${NGX_BROTLI_REF:-53e0fb55f250f48fe80c0ddbf6c0f7103cdbaae1}"
 
 PROGNAME="$(basename "$0")"
 VERSION="3.1.1"
@@ -41,7 +43,8 @@ CONFIG_TEST=1
 FIX_PERMISSIONS=1
 
 PATCH_DIR="$SCRIPT_DIR/patches"
-DYNAMIC_TLS_PATCH="$PATCH_DIR/nginx-dynamic-tls-records-1.29.2-plus.patch"
+DYNAMIC_TLS_PATCH="$PATCH_DIR/nginx-dynamic-tls-records-1.31.11-plus.patch"
+PREVIOUS_DYNAMIC_TLS_PATCH="$PATCH_DIR/nginx-dynamic-tls-records-1.29.2-plus.patch"
 BRANDING_PATCH="$PATCH_DIR/nginx-brand-i81b4u.patch"
 
 log() {
@@ -420,7 +423,15 @@ build_brotli() {
 # keep the stock nginx server header if desired.
 patch_nginx() {
   cd "$BUILD_ROOT/nginx"
-  apply_patch_file "nginx dynamic TLS records patch" "$DYNAMIC_TLS_PATCH"
+  local dynamic_tls_patch="$DYNAMIC_TLS_PATCH"
+  # Older source refs can match the previous patch. Check both without
+  # changing the source tree before selecting which one to apply.
+  if [[ -f "$dynamic_tls_patch" && -f "$PREVIOUS_DYNAMIC_TLS_PATCH" ]] &&
+     ! patch --dry-run --batch --forward --fuzz=0 -p1 < "$dynamic_tls_patch" >/dev/null 2>&1 &&
+     patch --dry-run --batch --forward --fuzz=0 -p1 < "$PREVIOUS_DYNAMIC_TLS_PATCH" >/dev/null 2>&1; then
+    dynamic_tls_patch="$PREVIOUS_DYNAMIC_TLS_PATCH"
+  fi
+  apply_patch_file "nginx dynamic TLS records patch (${dynamic_tls_patch##*/})" "$dynamic_tls_patch"
 
   if [[ "$APPLY_BRANDING" -eq 1 ]]; then
     apply_patch_file "nginx branding patch" "$BRANDING_PATCH"
