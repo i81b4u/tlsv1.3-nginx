@@ -149,8 +149,6 @@ TLS-record and SHA-1 patches need review whenever source versions change.
 Patches apply without prompting and with context fuzz disabled. Older nginx
 refs can use the previous TLS-record patch when its context still matches.
 
-See [REVIEW.md](REVIEW.md) for the review findings and validation scope.
-
 ## CI and local tests
 
 The [GitHub Actions workflow](.github/workflows/build.yml) runs on pushes, pull
